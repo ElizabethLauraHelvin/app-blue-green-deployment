@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pembayaran - Pasar Nusa</title><link rel="stylesheet" href="/shared/style.css">
+<style>body{font-family:Arial,sans-serif;max-width:900px;margin:40px auto;padding:0 20px}.panel{padding:20px;border:1px solid #ddd;border-radius:12px;margin:18px 0}input,select,button{padding:10px;margin:5px 0;max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style></head>
+<body><h1>Pembayaran</h1><p>Pasar Nusa · Payment Service</p>
+<div class="panel"><label>JWT Token pengguna<br><input id="token" type="password" style="width:100%" placeholder="Tempel Bearer token dari login"></label>
+<button id="load">Muat pembayaran</button><pre id="result">Masukkan token untuk melihat data.</pre></div>
+<div class="panel"><h2>Buat pembayaran (mode simulasi)</h2><input id="orderId" type="number" placeholder="Order ID"><input id="amount" type="number" placeholder="Nominal"><select id="method"><option value="bank_transfer">Bank transfer</option><option value="e_wallet">E-wallet</option><option value="virtual_account">Virtual account</option><option value="cash_on_delivery">Cash on delivery</option></select><button id="pay">Catat pembayaran</button></div><script>
+const result=document.getElementById('result');
+async function api(path,options={}){const token=document.getElementById('token').value.trim();const r=await fetch(path,{...options,headers:{'Content-Type':'application/json','Authorization':'Bearer '+token,...options.headers}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Request gagal');return data;}
+document.getElementById('load').onclick=async()=>{try{result.textContent=JSON.stringify(await api('/api/payments'),null,2)}catch(e){result.textContent=e.message}};
+document.getElementById('pay').onclick=async()=>{try{const data=await api('/api/payments',{method:'POST',body:JSON.stringify({orderId:Number(document.getElementById('orderId').value),amount:Number(document.getElementById('amount').value),method:document.getElementById('method').value})});result.textContent=JSON.stringify(data,null,2)}catch(e){result.textContent=e.message}};
+</script></body></html>

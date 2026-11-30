@@ -1,0 +1,103 @@
+# Hanya `gateway` yang membuka port ke luar. Semua service lain hanya terlihat di network internal.
+services:
+  gateway:
+    build: ./gateway
+    image: ecommerce-app-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - auth-service-frontend
+      - product-service-frontend
+      - order-service-frontend
+      - auth-service-backend
+      - product-service-backend
+      - order-service-backend
+      - payment-service-frontend
+      - payment-service-backend
+      - notification-service-frontend
+      - notification-service-backend
+
+  # ---------------- auth-service ----------------
+  auth-service-backend:
+    build: ./services/auth-service/auth-service-backend
+    image: ecommerce-app-auth-service-backend
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
+    volumes:
+      - auth-data:/data          # auth.db
+  auth-service-frontend:
+    build: ./services/auth-service/auth-service-frontend
+    image: ecommerce-app-auth-service-frontend
+    restart: unless-stopped
+
+  # ---------------- product-service ----------------
+  product-service-backend:
+    build: ./services/product-service/product-service-backend
+    image: ecommerce-app-product-service-backend
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?isi INTERNAL_TOKEN di file .env}
+    volumes:
+      - product-data:/data       # product.db + foto produk
+  product-service-frontend:
+    build: ./services/product-service/product-service-frontend
+    image: ecommerce-app-product-service-frontend
+    restart: unless-stopped
+
+  # ---------------- order-service ----------------
+  order-service-backend:
+    build: ./services/order-service/order-service-backend
+    image: ecommerce-app-order-service-backend
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?isi INTERNAL_TOKEN di file .env}
+      PRODUCT_SERVICE_URL: http://product-service-backend:3000
+    volumes:
+      - order-data:/data         # order.db
+    depends_on:
+      - product-service-backend
+  order-service-frontend:
+    build: ./services/order-service/order-service-frontend
+    image: ecommerce-app-order-service-frontend
+    restart: unless-stopped
+
+
+  # ---------------- payment-service ----------------
+  payment-service-backend:
+    build: ./services/payment-service/payment-service-backend
+    image: ecommerce-app-payment-service-backend
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
+    volumes:
+      - payment-data:/data
+  payment-service-frontend:
+    build: ./services/payment-service/payment-service-frontend
+    image: ecommerce-app-payment-service-frontend
+    restart: unless-stopped
+
+  # ---------------- notification-service ----------------
+  notification-service-backend:
+    build: ./services/notification-service/notification-service-backend
+    image: ecommerce-app-notification-service-backend
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di file .env}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?isi INTERNAL_TOKEN di file .env}
+    volumes:
+      - notification-data:/data
+  notification-service-frontend:
+    build: ./services/notification-service/notification-service-frontend
+    image: ecommerce-app-notification-service-frontend
+    restart: unless-stopped
+
+volumes:
+  payment-data:
+  notification-data:
+  auth-data:
+  product-data:
+  order-data:

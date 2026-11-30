@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pasar Nusa — Toko Online</title>
+<link rel="stylesheet" href="/shared/style.css">
+</head>
+<body>
+<header id="nav"></header>
+<main>
+  <section class="filters">
+    <input id="q" type="search" placeholder="Cari produk" aria-label="Cari produk">
+    <div id="cats" class="cats" role="tablist"></div>
+    <select id="sort" aria-label="Urutkan">
+      <option value="new">Terbaru</option><option value="cheap">Harga terendah</option><option value="expensive">Harga tertinggi</option>
+    </select>
+  </section>
+  <section id="grid" class="grid" aria-live="polite"></section>
+  <div id="pager" class="pager"></div>
+</main>
+<script src="/shared/common.js"></script>
+<script src="/catalog.js"></script>
+</body>
+</html>
