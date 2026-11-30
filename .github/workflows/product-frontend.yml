@@ -154,7 +154,7 @@ jobs:
             exit 1
           fi
 
-      - name: Apply component manifest (initial deployment if absent)
+      - name: Apply component manifest while preserving sibling image versions
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -164,9 +164,20 @@ jobs:
           SOURCE="$K8S_DIR/$MANIFEST"
           test -f "$SOURCE" || { echo "::error::Missing manifest $SOURCE"; exit 1; }
 
-          # Render generic placeholders to latest for any sibling container in
-          # the same service manifest. The target container is set to this build's
-          # immutable version in the next step.
+          # Save image references of sibling Deployments before applying the
+          # combined service manifest, so one workflow cannot reset another
+          # component to :latest.
+          declare -A SIBLING_IMAGES
+          while IFS= read -r sibling; do
+            [[ -z "$sibling" || "$sibling" == "$DEPLOYMENT_NAME" ]] && continue
+            if kubectl get deployment "$sibling" -n "$NAMESPACE" >/dev/null 2>&1; then
+              while IFS= read -r entry; do
+                [[ -n "$entry" ]] && SIBLING_IMAGES["$sibling|${entry%%=*}"]="${entry#*=}"
+              done < <(kubectl get deployment "$sibling" -n "$NAMESPACE" \
+                -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"="}{.image}{"\\n"}{end}')
+            fi
+          done < <(awk '$0 == "kind: Deployment" { in_dep=1; next } in_dep && $1 == "name:" { print $2; in_dep=0 }' "$SOURCE")
+
           RENDERED="$(mktemp)"
           trap 'rm -f "$RENDERED"' EXIT
           sed \
@@ -178,10 +189,17 @@ jobs:
             echo "::error::Unresolved image placeholder in $SOURCE"
             exit 1
           fi
-
           kubectl apply -f "$RENDERED"
 
-          if [[ "product-frontend" == "gateway" && -f "$K8S_DIR/ingress.yaml" ]]; then
+          # Restore immutable sibling image tags after applying the shared manifest.
+          for key in "${!SIBLING_IMAGES[@]}"; do
+            sibling="${key%%|*}"
+            container="${key#*|}"
+            image="${SIBLING_IMAGES[$key]}"
+            kubectl set image "deployment/$sibling" "$container=$image" -n "$NAMESPACE"
+          done
+
+          if [[ "$COMPONENT" == "gateway" && -f "$K8S_DIR/ingress.yaml" ]]; then
             kubectl apply -f "$K8S_DIR/ingress.yaml"
           fi
 
