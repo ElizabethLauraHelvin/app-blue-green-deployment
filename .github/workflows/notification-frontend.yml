@@ -2,8 +2,7 @@ name: Deploy notification-frontend
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - 'ecommerce-microservices/services/notification-service/notification-service-frontend/**'
       - 'ecommerce-microservices/k8s/notification-service.yaml'
@@ -11,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: deploy-notification-frontend
@@ -20,28 +19,59 @@ concurrency:
 env:
   NAMESPACE: ecommerce
   CLUSTER: k3d-bluegreen-cluster
+  COMPONENT: notification-frontend
   IMAGE_NAME: ecommerce-app-notification-service-frontend
   DEPLOYMENT_NAME: notification-service-frontend
   CONTAINER_NAME: notification-service-frontend
+  MANIFEST: notification-service.yaml
 
 jobs:
   build-push-deploy:
-    name: Build, push and deploy notification-frontend
+    name: Build, bootstrap and deploy notification-frontend
     runs-on: [self-hosted, Linux, X64]
     steps:
-      - name: Checkout repository
+      - name: Checkout repository and fetch release tags
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Validate required secrets
+      - name: Validate secrets and tools
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_USERNAME" || { echo "::error::Missing DOCKERHUB_USERNAME"; exit 1; }
+          test -n "$DOCKERHUB_TOKEN" || { echo "::error::Missing DOCKERHUB_TOKEN"; exit 1; }
+          command -v docker
+          command -v kubectl
+          command -v git
+
+      - name: Calculate next component version
+        id: version
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${{ secrets.DOCKERHUB_USERNAME }}" || { echo "::error::DOCKERHUB_USERNAME belum diset"; exit 1; }
-          test -n "${{ secrets.DOCKERHUB_TOKEN }}" || { echo "::error::DOCKERHUB_TOKEN belum diset"; exit 1; }
+          git fetch --force --tags
+          PREFIX="${{ env.COMPONENT }}-v"
+          LAST_TAG="$(git tag --list "${PREFIX}*" --sort=-v:refname | head -n 1)"
 
-      - name: Set image tag
-        shell: bash
-        run: echo "IMAGE_TAG=sha-${{ github.sha }}" >> "$GITHUB_ENV"
+          if [[ -z "$LAST_TAG" ]]; then
+            VERSION="v1.0"
+          else
+            CURRENT="${LAST_TAG#"$PREFIX"}"
+            MAJOR="${CURRENT%%.*}"
+            if ! [[ "$MAJOR" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid release tag: $LAST_TAG"
+              exit 1
+            fi
+            VERSION="v$((MAJOR + 1)).0"
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_TAG=$VERSION" >> "$GITHUB_ENV"
+          echo "Next notification-frontend release: $VERSION"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -52,17 +82,29 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push versioned image
         uses: docker/build-push-action@v6
         with:
           context: ./ecommerce-microservices/services/notification-service/notification-service-frontend
           file: ./ecommerce-microservices/services/notification-service/notification-service-frontend/Dockerfile
           push: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
           cache-from: type=gha,scope=notification-frontend
           cache-to: type=gha,mode=max,scope=notification-frontend
+
+      - name: Record release version in Git
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${{ env.COMPONENT }}-${{ steps.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$RELEASE_TAG" -m "Release ${{ env.COMPONENT }} ${{ steps.version.outputs.version }}"
+          git push origin "$RELEASE_TAG"
+          echo "Created Git tag: $RELEASE_TAG"
 
       - name: Configure Kubernetes context
         shell: bash
@@ -72,24 +114,84 @@ jobs:
           kubectl cluster-info
           kubectl get nodes
 
-      - name: Verify target deployment exists
+      - name: Bootstrap namespace and shared resources
         shell: bash
         run: |
           set -euo pipefail
-          if ! kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" >/dev/null 2>&1; then
-            echo "::error::Deployment/$DEPLOYMENT_NAME belum ada di namespace $NAMESPACE."
-            echo "Jalankan scripts/bootstrap-microservices.sh satu kali setelah seluruh image awal tersedia."
+          K8S_DIR="ecommerce-microservices/k8s"
+
+          # Create namespace idempotently; safe when it already exists.
+          kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+
+          # Create shared application secret only once. Existing values are preserved.
+          if ! kubectl get secret ecommerce-secret -n "$NAMESPACE" >/dev/null 2>&1; then
+            JWT_VALUE="$(openssl rand -hex 32)"
+            INTERNAL_VALUE="$(openssl rand -hex 32)"
+            kubectl create secret generic ecommerce-secret \
+              -n "$NAMESPACE" \
+              --from-literal=JWT_SECRET="$JWT_VALUE" \
+              --from-literal=INTERNAL_TOKEN="$INTERNAL_VALUE" || \
+              kubectl get secret ecommerce-secret -n "$NAMESPACE"
+          fi
+
+          # Storage manifest is shared and applied idempotently.
+          if [[ -f "$K8S_DIR/storage.yaml" ]]; then
+            applied=false
+            for attempt in 1 2 3 4 5; do
+              if kubectl apply -f "$K8S_DIR/storage.yaml"; then
+                applied=true
+                break
+              fi
+              echo "Storage apply attempt $attempt failed; retrying..."
+              sleep 3
+            done
+            if [[ "$applied" != true ]]; then
+              echo "::error::Failed to apply storage.yaml after 5 attempts"
+              exit 1
+            fi
+          else
+            echo "::error::Missing $K8S_DIR/storage.yaml"
             exit 1
           fi
 
-      - name: Update only this component
+      - name: Apply component manifest (initial deployment if absent)
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          K8S_DIR="ecommerce-microservices/k8s"
+          SOURCE="$K8S_DIR/$MANIFEST"
+          test -f "$SOURCE" || { echo "::error::Missing manifest $SOURCE"; exit 1; }
+
+          # Render generic placeholders to latest for any sibling container in
+          # the same service manifest. The target container is set to this build's
+          # immutable version in the next step.
+          RENDERED="$(mktemp)"
+          trap 'rm -f "$RENDERED"' EXIT
+          sed \
+            -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB_USERNAME|g" \
+            -e 's|__IMAGE_TAG__|latest|g' \
+            "$SOURCE" > "$RENDERED"
+
+          if grep -Eq '__DOCKERHUB_USERNAME__|__IMAGE_TAG__' "$RENDERED"; then
+            echo "::error::Unresolved image placeholder in $SOURCE"
+            exit 1
+          fi
+
+          kubectl apply -f "$RENDERED"
+
+          if [[ "notification-frontend" == "gateway" && -f "$K8S_DIR/ingress.yaml" ]]; then
+            kubectl apply -f "$K8S_DIR/ingress.yaml"
+          fi
+
+      - name: Update only this component to its versioned image
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           set -euo pipefail
           IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME:$IMAGE_TAG"
-          echo "Deploying $IMAGE to $DEPLOYMENT_NAME"
           kubectl set image "deployment/$DEPLOYMENT_NAME" \
             "$CONTAINER_NAME=$IMAGE" \
             -n "$NAMESPACE"
@@ -99,7 +201,7 @@ jobs:
         run: |
           set -euo pipefail
           kubectl rollout status "deployment/$DEPLOYMENT_NAME" \
-            -n "$NAMESPACE" --timeout=240s
+            -n "$NAMESPACE" --timeout=300s
 
       - name: Deployment summary
         if: always()
@@ -108,3 +210,4 @@ jobs:
           echo "===== ${{ env.DEPLOYMENT_NAME }} ====="
           kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE" -o wide || true
           kubectl get pods -n "$NAMESPACE" -o wide || true
+          echo "Image version: ${{ steps.version.outputs.version }}"
