@@ -1,0 +1,30 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  data:
+    ca.crt: |
+      -----BEGIN CERTIFICATE-----
+      MIIBdjCCAR2gAwIBAgIBADAKBggqhkjOPQQDAjAjMSEwHwYDVQQDDBhrM3Mtc2Vy
+      dmVyLWNhQDE3OTYwMjMyNDgwHhcNMjYxMTMwMDYyMDQ4WhcNMzYxMTI3MDYyMDQ4
+      WjAjMSEwHwYDVQQDDBhrM3Mtc2VydmVyLWNhQDE3OTYwMjMyNDgwWTATBgcqhkjO
+      PQIBBggqhkjOPQMBBwNCAARWXUq3xn6DCN4eMPmbLn2q1lfa93ngpTnku1Vv2bIz
+      +bZj1OuZT/l0Kd9VAU1HqwLe59peODPE/jFhGRuBAXuHo0IwQDAOBgNVHQ8BAf8E
+      BAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQULGDc4utD5OzOm2XHi1+8
+      zIbidmYwCgYIKoZIzj0EAwIDRwAwRAIgNnU1CgutklXNFDvseH1GeHjn8oglSB3G
+      TU8brhz0MNUCIG1DawKRs4/MODFC6zOIklW2PGPpFUwc4LC6lsy6v0Uw
+      -----END CERTIFICATE-----
+  kind: ConfigMap
+  metadata:
+    annotations:
+      kubernetes.io/description: Contains a CA bundle that can be used to verify the
+        kube-apiserver when using internal endpoints such as the internal service
+        IP or kubernetes.default.svc. No other usage is guaranteed across distributions
+        of Kubernetes clusters.
+    creationTimestamp: "2026-11-30T07:48:28Z"
+    name: kube-root-ca.crt
+    namespace: ecommerce
+    resourceVersion: "1434"
+    uid: 084b8b21-fd4a-448e-8903-ff38dae65435
+kind: List
+metadata:
+  resourceVersion: ""

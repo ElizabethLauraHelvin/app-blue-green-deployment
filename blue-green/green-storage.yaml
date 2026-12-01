@@ -1,0 +1,184 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: auth-data-green-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-data-green/auth
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-data-green-pvc
+  namespace: ecommerce
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  volumeName: auth-data-green-pv
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: product-data-green-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-data-green/product
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: product-data-green-pvc
+  namespace: ecommerce
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  volumeName: product-data-green-pv
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: order-data-green-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-data-green/order
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: order-data-green-pvc
+  namespace: ecommerce
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  volumeName: order-data-green-pv
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: payment-data-green-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-data-green/payment
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: payment-data-green-pvc
+  namespace: ecommerce
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  volumeName: payment-data-green-pv
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: notification-data-green-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-data-green/notification
+    type: Directory
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: notification-data-green-pvc
+  namespace: ecommerce
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  volumeName: notification-data-green-pv
+  resources:
+    requests:
+      storage: 2Gi

@@ -1,0 +1,141 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    deployment.kubernetes.io/revision: "5"
+    kubectl.kubernetes.io/last-applied-configuration: |
+      {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{},"name":"order-service-backend","namespace":"ecommerce"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"order-service-backend"}},"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0},"type":"RollingUpdate"},"template":{"metadata":{"labels":{"app":"order-service-backend"}},"spec":{"containers":[{"env":[{"name":"NODE_ENV","value":"production"},{"name":"PORT","value":"3000"},{"name":"DB_FILE","value":"/data/order.db"},{"name":"INTERNAL_TOKEN","valueFrom":{"secretKeyRef":{"key":"INTERNAL_TOKEN","name":"ecommerce-secret"}}},{"name":"PRODUCT_SERVICE_URL","value":"http://product-service-backend:3000"},{"name":"JWT_SECRET","valueFrom":{"secretKeyRef":{"key":"JWT_SECRET","name":"ecommerce-secret"}}}],"image":"elilaura/ecommerce-app-order-service-backend:latest","imagePullPolicy":"Always","livenessProbe":{"httpGet":{"path":"/health","port":3000},"initialDelaySeconds":15,"periodSeconds":10},"name":"order-service-backend","ports":[{"containerPort":3000}],"readinessProbe":{"httpGet":{"path":"/health","port":3000},"initialDelaySeconds":5,"periodSeconds":5},"resources":{"limits":{"cpu":"500m","memory":"512Mi"},"requests":{"cpu":"100m","memory":"128Mi"}},"volumeMounts":[{"mountPath":"/data","name":"data"}]}],"initContainers":[{"command":["sh","-c","mkdir -p /data \u0026\u0026 chown -R 1000:1000 /data \u0026\u0026 chmod 770 /data"],"image":"busybox:1.36","name":"prepare-data-directory","securityContext":{"runAsNonRoot":false,"runAsUser":0},"volumeMounts":[{"mountPath":"/data","name":"data"}]}],"nodeSelector":{"kubernetes.io/hostname":"k3d-bluegreen-cluster-server-0"},"securityContext":{"fsGroup":1000,"fsGroupChangePolicy":"OnRootMismatch","runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000},"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"order-data-pvc"}}]}}}}
+  creationTimestamp: "2026-11-30T07:54:40Z"
+  generation: 5
+  name: order-service-backend
+  namespace: ecommerce
+  resourceVersion: "9646"
+  uid: d65edaac-70b5-46d1-9c83-04e8ed13d10f
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: order-service-backend
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: order-service-backend
+    spec:
+      containers:
+      - env:
+        - name: NODE_ENV
+          value: production
+        - name: PORT
+          value: "3000"
+        - name: DB_FILE
+          value: /data/order.db
+        - name: INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: INTERNAL_TOKEN
+              name: ecommerce-secret
+        - name: PRODUCT_SERVICE_URL
+          value: http://product-service-backend:3000
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: JWT_SECRET
+              name: ecommerce-secret
+        image: elilaura/ecommerce-app-order-service-backend:latest
+        imagePullPolicy: Always
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: 3000
+            scheme: HTTP
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 1
+        name: order-service-backend
+        ports:
+        - containerPort: 3000
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: 3000
+            scheme: HTTP
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /data
+          name: data
+      dnsPolicy: ClusterFirst
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - mkdir -p /data && chown -R 1000:1000 /data && chmod 770 /data
+        image: busybox:1.36
+        imagePullPolicy: IfNotPresent
+        name: prepare-data-directory
+        resources: {}
+        securityContext:
+          runAsNonRoot: false
+          runAsUser: 0
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /data
+          name: data
+      nodeSelector:
+        kubernetes.io/hostname: k3d-bluegreen-cluster-server-0
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        runAsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: order-data-pvc
+status:
+  availableReplicas: 1
+  conditions:
+  - lastTransitionTime: "2026-11-30T08:19:37Z"
+    lastUpdateTime: "2026-11-30T08:54:55Z"
+    message: ReplicaSet "order-service-backend-d9956c99d" has successfully progressed.
+    reason: NewReplicaSetAvailable
+    status: "True"
+    type: Progressing
+  - lastTransitionTime: "2026-12-01T02:30:18Z"
+    lastUpdateTime: "2026-12-01T02:30:18Z"
+    message: Deployment has minimum availability.
+    reason: MinimumReplicasAvailable
+    status: "True"
+    type: Available
+  observedGeneration: 5
+  readyReplicas: 1
+  replicas: 1
+  terminatingReplicas: 0
+  updatedReplicas: 1
