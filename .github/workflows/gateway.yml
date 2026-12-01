@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'ecommerce-microservices/gateway/**'
+      - '!ecommerce-microservices/gateway/nginx.green.conf'
+      - '!ecommerce-microservices/gateway/Dockerfile.green'
       - 'ecommerce-microservices/k8s/ingress.yaml'
       - 'ecommerce-microservices/k8s/gateway.yaml'
       - '.github/workflows/gateway.yml'
