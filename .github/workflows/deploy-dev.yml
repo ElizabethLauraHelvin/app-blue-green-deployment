@@ -2,7 +2,7 @@ name: DEV - Build and Deploy ecommerce-dev
 
 on:
   push:
-    branches: [development]
+    branches: [development, feature, hotfix]
   workflow_dispatch:
 
 permissions:
@@ -23,17 +23,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: development
+          ref: ${{ github.ref }}
 
-      - name: Validate tools and namespace secret
+      - name: Validate tools, namespace and DEV secret
         shell: bash
         run: |
           set -euo pipefail
           command -v docker
           command -v kubectl
+          test -n "$DOCKERHUB"
           kubectl config use-context "$CLUSTER"
           kubectl get nodes
-          kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+          kubectl apply -f ecommerce-microservices/k8s/dev/namespace.yaml
           kubectl get secret ecommerce-secret -n "$NAMESPACE"
 
       - name: Login to Docker Hub
@@ -48,7 +49,9 @@ jobs:
           set -euo pipefail
           build_push() {
             local context="$1" dockerfile="$2" image="$3"
-            docker buildx build --push --tag "$DOCKERHUB/$image:$VERSION" --file "$dockerfile" "$context"
+            docker buildx build --push \
+              --tag "$DOCKERHUB/$image:$VERSION" \
+              --file "$dockerfile" "$context"
           }
           ROOT=ecommerce-microservices/services
           build_push "$ROOT/auth-service/auth-service-backend" "$ROOT/auth-service/auth-service-backend/Dockerfile" ecommerce-app-auth-service-backend
@@ -61,28 +64,52 @@ jobs:
           build_push "$ROOT/payment-service/payment-service-frontend" "$ROOT/payment-service/payment-service-frontend/Dockerfile" ecommerce-app-payment-service-frontend
           build_push "$ROOT/notification-service/notification-service-backend" "$ROOT/notification-service/notification-service-backend/Dockerfile" ecommerce-app-notification-service-backend
           build_push "$ROOT/notification-service/notification-service-frontend" "$ROOT/notification-service/notification-service-frontend/Dockerfile" ecommerce-app-notification-service-frontend
-          docker buildx build --push --tag "$DOCKERHUB/ecommerce-app-gateway:$VERSION" -f ecommerce-microservices/gateway/Dockerfile ecommerce-microservices/gateway
+          docker buildx build --push \
+            --tag "$DOCKERHUB/ecommerce-app-gateway:$VERSION" \
+            -f ecommerce-microservices/gateway/Dockerfile ecommerce-microservices/gateway
+
+      - name: Validate DEV manifests (server dry-run)
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl apply --dry-run=server -f ecommerce-microservices/k8s/dev/storage.yaml
+          for source in \
+            ecommerce-microservices/k8s/dev/auth-service.yaml \
+            ecommerce-microservices/k8s/dev/product-service.yaml \
+            ecommerce-microservices/k8s/dev/order-service.yaml \
+            ecommerce-microservices/k8s/dev/payment-service.yaml \
+            ecommerce-microservices/k8s/dev/notification-service.yaml \
+            ecommerce-microservices/k8s/dev/gateway.yaml \
+            ecommerce-microservices/k8s/dev/ingress.yaml; do
+            rendered="$(mktemp)"
+            sed -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB|g" \
+                -e "s|__IMAGE_TAG__|$VERSION|g" "$source" > "$rendered"
+            kubectl apply --dry-run=server -f "$rendered"
+            rm -f "$rendered"
+          done
 
       - name: Apply DEV storage and workloads
         shell: bash
         run: |
           set -euo pipefail
-          kubectl apply -f ecommerce-microservices/k8s/storage.yaml
+          kubectl apply -f ecommerce-microservices/k8s/dev/namespace.yaml
+          kubectl apply -f ecommerce-microservices/k8s/dev/storage.yaml
           FILES=(
-            ecommerce-microservices/k8s/auth-service.yaml
-            ecommerce-microservices/k8s/product-service.yaml
-            ecommerce-microservices/k8s/order-service.yaml
-            ecommerce-microservices/k8s/payment-service.yaml
-            ecommerce-microservices/k8s/notification-service.yaml
-            ecommerce-microservices/k8s/gateway.yaml
+            ecommerce-microservices/k8s/dev/auth-service.yaml
+            ecommerce-microservices/k8s/dev/product-service.yaml
+            ecommerce-microservices/k8s/dev/order-service.yaml
+            ecommerce-microservices/k8s/dev/payment-service.yaml
+            ecommerce-microservices/k8s/dev/notification-service.yaml
+            ecommerce-microservices/k8s/dev/gateway.yaml
+            ecommerce-microservices/k8s/dev/ingress.yaml
           )
           for source in "${FILES[@]}"; do
             rendered="$(mktemp)"
-            sed -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB|g" -e "s|__IMAGE_TAG__|$VERSION|g" "$source" > "$rendered"
+            sed -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB|g" \
+                -e "s|__IMAGE_TAG__|$VERSION|g" "$source" > "$rendered"
             kubectl apply -f "$rendered"
             rm -f "$rendered"
           done
-          kubectl apply -f ecommerce-microservices/k8s/ingress.yaml
 
       - name: Wait for DEV workloads
         shell: bash
@@ -90,8 +117,11 @@ jobs:
           set -euo pipefail
           for service in auth product order payment notification; do
             for part in backend frontend; do
-              kubectl rollout status "deployment/${service}-service-${part}" -n "$NAMESPACE" --timeout=300s
+              kubectl rollout status "deployment/${service}-service-${part}" \
+                -n "$NAMESPACE" --timeout=300s
             done
           done
           kubectl rollout status deployment/gateway -n "$NAMESPACE" --timeout=300s
           kubectl get pods -n "$NAMESPACE" -o wide
+          kubectl get pvc -n "$NAMESPACE"
+          kubectl get ingress -n "$NAMESPACE"

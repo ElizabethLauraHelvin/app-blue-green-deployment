@@ -1,0 +1,184 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: auth-data-dev-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-dev-data/auth
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-data-dev-pvc
+  namespace: ecommerce-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: auth-data-dev-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: product-data-dev-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-dev-data/product
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: product-data-dev-pvc
+  namespace: ecommerce-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: product-data-dev-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: order-data-dev-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-dev-data/order
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: order-data-dev-pvc
+  namespace: ecommerce-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: order-data-dev-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: payment-data-dev-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-dev-data/payment
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: payment-data-dev-pvc
+  namespace: ecommerce-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: payment-data-dev-pv
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: notification-data-dev-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ecommerce-local
+  hostPath:
+    path: /mnt/ecommerce-dev-data/notification
+    type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - k3d-bluegreen-cluster-server-0
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: notification-data-dev-pvc
+  namespace: ecommerce-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ecommerce-local
+  resources:
+    requests:
+      storage: 2Gi
+  volumeName: notification-data-dev-pv

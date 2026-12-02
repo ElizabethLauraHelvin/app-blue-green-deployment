@@ -1,0 +1,19 @@
+# DEV uses a dedicated host so it does not capture Production traffic.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ecommerce-dev
+  namespace: ecommerce-dev
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: dev.ecommerce.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 80
