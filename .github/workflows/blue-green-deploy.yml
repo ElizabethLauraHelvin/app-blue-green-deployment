@@ -1,0 +1,100 @@
+name: Blue-Green - Deploy Environment
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        required: true
+        options: [blue, green]
+        default: green
+      deploy_gateway:
+        description: Deploy Gateway too (GREEN requires a previously built v6.0 image)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecommerce-blue-green-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, Linux, X64]
+    env:
+      NAMESPACE: ecommerce
+      CLUSTER: k3d-bluegreen-cluster
+      TARGET: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tools and cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v kubectl
+          kubectl config use-context "$CLUSTER"
+          kubectl get nodes
+          kubectl get namespace "$NAMESPACE"
+
+      - name: Deploy GREEN storage and application manifests
+        if: inputs.environment == 'green'
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl apply -f blue-green/green-storage.yaml
+          # Render the GREEN manifests with the configured Docker Hub namespace.
+          for source in blue-green/green/{auth,product,order,payment,notification}-service.yaml; do
+            rendered="$(mktemp)"
+            sed -e "s|__DOCKERHUB_USERNAME__|${{ secrets.DOCKERHUB_USERNAME }}|g" \
+                -e 's|__IMAGE_TAG__|latest|g' "$source" > "$rendered"
+            kubectl apply -f "$rendered"
+            rm -f "$rendered"
+          done
+          # Keep the existing BLUE versions: clone exact running image references.
+          services=(auth-service-backend auth-service-frontend product-service-backend product-service-frontend order-service-backend order-service-frontend payment-service-backend payment-service-frontend notification-service-backend notification-service-frontend)
+          for name in "${services[@]}"; do
+            image="$(kubectl get deployment "$name" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].image}')"
+            container="$(kubectl get deployment "$name" -n "$NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].name}')"
+            kubectl set image "deployment/${name}-green" "$container=$image" -n "$NAMESPACE"
+          done
+          for name in "${services[@]}"; do
+            kubectl rollout status "deployment/${name}-green" -n "$NAMESPACE" --timeout=300s
+          done
+
+      - name: Deploy BLUE manifests
+        if: inputs.environment == 'blue'
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl apply -f ecommerce-microservices/k8s/auth-service.yaml
+          kubectl apply -f ecommerce-microservices/k8s/product-service.yaml
+          kubectl apply -f ecommerce-microservices/k8s/order-service.yaml
+          kubectl apply -f ecommerce-microservices/k8s/payment-service.yaml
+          kubectl apply -f ecommerce-microservices/k8s/notification-service.yaml
+          for name in auth-service-backend auth-service-frontend product-service-backend product-service-frontend order-service-backend order-service-frontend payment-service-backend payment-service-frontend notification-service-backend notification-service-frontend; do
+            kubectl rollout status "deployment/$name" -n "$NAMESPACE" --timeout=300s
+          done
+
+      - name: Deploy GREEN Gateway image
+        if: inputs.environment == 'green' && inputs.deploy_gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          rendered="$(mktemp)"
+          sed -e "s|__DOCKERHUB_USERNAME__|${{ secrets.DOCKERHUB_USERNAME }}|g" \
+              -e 's|__IMAGE_TAG__|v6.0|g' blue-green/green/gateway.yaml > "$rendered"
+          kubectl apply -f "$rendered"
+          rm -f "$rendered"
+          kubectl set image deployment/gateway-green gateway=${{ secrets.DOCKERHUB_USERNAME }}/ecommerce-app-gateway:v6.0 -n "$NAMESPACE"
+          kubectl rollout status deployment/gateway-green -n "$NAMESPACE" --timeout=300s
+
+      - name: Deployment summary
+        if: always()
+        shell: bash
+        run: |
+          kubectl get deploy,svc -n "$NAMESPACE" -o wide

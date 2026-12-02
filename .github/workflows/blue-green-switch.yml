@@ -1,0 +1,74 @@
+name: Blue-Green - Switch Traffic / Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment that should receive production traffic
+        type: choice
+        required: true
+        options: [blue, green]
+        default: blue
+      confirm:
+        description: Type SWITCH to confirm traffic change
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecommerce-production-traffic-switch
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: inputs.confirm == 'SWITCH'
+    runs-on: [self-hosted, Linux, X64]
+    env:
+      NAMESPACE: ecommerce
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate target health
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == "green" ]]; then
+            for name in auth-service-backend auth-service-frontend product-service-backend product-service-frontend order-service-backend order-service-frontend payment-service-backend payment-service-frontend notification-service-backend notification-service-frontend gateway; do
+              kubectl rollout status "deployment/${name}-green" -n "$NAMESPACE" --timeout=180s
+            done
+            kubectl get service gateway-green -n "$NAMESPACE"
+          else
+            for name in auth-service-backend auth-service-frontend product-service-backend product-service-frontend order-service-backend order-service-frontend payment-service-backend payment-service-frontend notification-service-backend notification-service-frontend gateway; do
+              kubectl rollout status "deployment/$name" -n "$NAMESPACE" --timeout=180s
+            done
+            kubectl get service gateway -n "$NAMESPACE"
+          fi
+      - name: Switch Ingress backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == "green" ]]; then SERVICE=gateway-green; else SERVICE=gateway; fi
+          kubectl patch ingress ecommerce -n "$NAMESPACE" --type=json \
+            -p="[{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/name\",\"value\":\"$SERVICE\"}]"
+          kubectl get ingress ecommerce -n "$NAMESPACE" -o yaml
+          echo "Production traffic now targets $TARGET ($SERVICE)."
+      - name: Verify public endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/health >/dev/null; then
+              echo 'Gateway health endpoint is responding.'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo 'Health check failed after switch. Run this workflow again with target=blue to rollback.'
+          exit 1
+  confirmation-required:
+    if: inputs.confirm != 'SWITCH'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'No changes made. Set confirm input to SWITCH.'

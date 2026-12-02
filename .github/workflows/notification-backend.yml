@@ -8,6 +8,13 @@ on:
       - 'ecommerce-microservices/k8s/notification-service.yaml'
       - '.github/workflows/notification-backend.yml'
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Deployment target
+        type: choice
+        required: true
+        options: [blue, green]
+        default: blue
 
 permissions:
   contents: write
@@ -21,8 +28,9 @@ env:
   CLUSTER: k3d-bluegreen-cluster
   COMPONENT: notification-backend
   IMAGE_NAME: ecommerce-app-notification-service-backend
-  DEPLOYMENT_NAME: notification-service-backend
+  DEPLOYMENT_NAME: ${{ inputs.environment == 'green' && 'notification-service-backend-green' || 'notification-service-backend' }}
   CONTAINER_NAME: notification-service-backend
+  TARGET_ENV: ${{ inputs.environment == 'green' && 'green' || 'blue' }}
   MANIFEST: notification-service.yaml
 
 jobs:
@@ -161,7 +169,12 @@ jobs:
         run: |
           set -euo pipefail
           K8S_DIR="ecommerce-microservices/k8s"
-          SOURCE="$K8S_DIR/$MANIFEST"
+          if [[ "$TARGET_ENV" == "green" ]]; then
+            kubectl apply -f blue-green/green-storage.yaml
+            SOURCE="blue-green/green/$MANIFEST"
+          else
+            SOURCE="$K8S_DIR/$MANIFEST"
+          fi
           test -f "$SOURCE" || { echo "::error::Missing manifest $SOURCE"; exit 1; }
 
           # Save image references of sibling Deployments before applying the
