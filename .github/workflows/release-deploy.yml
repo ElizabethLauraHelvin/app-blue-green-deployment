@@ -1,0 +1,221 @@
+name: Release - Build and Deploy Blue-Green
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Unique release version, e.g. v1.0, v2.0, v2.1"
+        required: true
+        type: string
+      target:
+        description: "Deployment slot. auto deploys to the slot not receiving production traffic."
+        required: true
+        type: choice
+        options: [auto, blue, green]
+        default: auto
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ecommerce-release-deployment
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, Linux, X64]
+    env:
+      NAMESPACE: ecommerce-prod
+      CLUSTER: k3d-bluegreen-cluster
+      DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout main release candidate
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate release version and tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+([.][0-9]+)?$ ]] || {
+            echo "::error::Version must look like v1.0, v2.0, or v2.1"; exit 1;
+          }
+          test -n "$DOCKERHUB"
+          command -v docker
+          command -v kubectl
+          command -v git
+          if git rev-parse "release-$VERSION" >/dev/null 2>&1; then
+            echo "::error::Git tag release-$VERSION already exists. Use a new version."; exit 1
+          fi
+          kubectl config use-context "$CLUSTER"
+          kubectl get nodes
+          kubectl get namespace "$NAMESPACE"
+
+      - name: Select inactive environment
+        id: slot
+        shell: bash
+        env:
+          REQUESTED_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          ACTIVE="$(kubectl get ingress ecommerce -n "$NAMESPACE" \
+            -o jsonpath='{.spec.rules[0].http.paths[0].backend.service.name}' 2>/dev/null || true)"
+          case "$ACTIVE" in
+            gateway) INACTIVE=green ;;
+            gateway-green) INACTIVE=blue ;;
+            *)
+              echo "::error::Cannot determine active slot from Ingress backend '$ACTIVE'"; exit 1 ;;
+          esac
+          if [[ "$REQUESTED_TARGET" == "auto" ]]; then TARGET="$INACTIVE"; else TARGET="$REQUESTED_TARGET"; fi
+          if [[ "$TARGET" == "$ACTIVE" || ( "$TARGET" == "blue" && "$ACTIVE" == "gateway" ) || ( "$TARGET" == "green" && "$ACTIVE" == "gateway-green" ) ]]; then
+            echo "::error::Target $TARGET is currently serving production. Choose auto or the inactive slot."; exit 1
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "Active service: $ACTIVE; deploying release $VERSION to $TARGET."
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Refuse to overwrite an existing version tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          images=(
+            ecommerce-app-auth-service-backend ecommerce-app-auth-service-frontend
+            ecommerce-app-product-service-backend ecommerce-app-product-service-frontend
+            ecommerce-app-order-service-backend ecommerce-app-order-service-frontend
+            ecommerce-app-payment-service-backend ecommerce-app-payment-service-frontend
+            ecommerce-app-notification-service-backend ecommerce-app-notification-service-frontend
+            ecommerce-app-gateway
+          )
+          for image in "${images[@]}"; do
+            if docker buildx imagetools inspect "$DOCKERHUB/$image:$VERSION" >/dev/null 2>&1; then
+              echo "::error::Image tag $DOCKERHUB/$image:$VERSION already exists. Choose a new release version; existing tags are never overwritten."
+              exit 1
+            fi
+          done
+
+      - name: Build and push all service images with the release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_push() {
+            local context="$1" dockerfile="$2" image="$3"
+            echo "Building $DOCKERHUB/$image:$VERSION"
+            docker buildx build --push \
+              --tag "$DOCKERHUB/$image:$VERSION" \
+              --file "$dockerfile" "$context"
+          }
+          ROOT=ecommerce-microservices/services
+          build_push "$ROOT/auth-service/auth-service-backend" "$ROOT/auth-service/auth-service-backend/Dockerfile" ecommerce-app-auth-service-backend
+          build_push "$ROOT/auth-service/auth-service-frontend" "$ROOT/auth-service/auth-service-frontend/Dockerfile" ecommerce-app-auth-service-frontend
+          build_push "$ROOT/product-service/product-service-backend" "$ROOT/product-service/product-service-backend/Dockerfile" ecommerce-app-product-service-backend
+          build_push "$ROOT/product-service/product-service-frontend" "$ROOT/product-service/product-service-frontend/Dockerfile" ecommerce-app-product-service-frontend
+          build_push "$ROOT/order-service/order-service-backend" "$ROOT/order-service/order-service-backend/Dockerfile" ecommerce-app-order-service-backend
+          build_push "$ROOT/order-service/order-service-frontend" "$ROOT/order-service/order-service-frontend/Dockerfile" ecommerce-app-order-service-frontend
+          build_push "$ROOT/payment-service/payment-service-backend" "$ROOT/payment-service/payment-service-backend/Dockerfile" ecommerce-app-payment-service-backend
+          build_push "$ROOT/payment-service/payment-service-frontend" "$ROOT/payment-service/payment-service-frontend/Dockerfile" ecommerce-app-payment-service-frontend
+          build_push "$ROOT/notification-service/notification-service-backend" "$ROOT/notification-service/notification-service-backend/Dockerfile" ecommerce-app-notification-service-backend
+          build_push "$ROOT/notification-service/notification-service-frontend" "$ROOT/notification-service/notification-service-frontend/Dockerfile" ecommerce-app-notification-service-frontend
+          if [[ "${{ steps.slot.outputs.target }}" == "green" ]]; then
+            docker buildx build --push -t "$DOCKERHUB/ecommerce-app-gateway:$VERSION" \
+              -f ecommerce-microservices/gateway/Dockerfile.green ecommerce-microservices/gateway
+          else
+            docker buildx build --push -t "$DOCKERHUB/ecommerce-app-gateway:$VERSION" \
+              -f ecommerce-microservices/gateway/Dockerfile ecommerce-microservices/gateway
+          fi
+
+      - name: Bootstrap shared namespace resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+          kubectl get ingress ecommerce -n "$NAMESPACE" >/dev/null 2>&1 || {
+            echo "::error::Production Ingress ecommerce-prod is not initialized. Migrate/validate production Ingress before running releases."
+            exit 1
+          }
+          if ! kubectl get secret ecommerce-secret -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::ecommerce-secret is missing. Create it securely before deploying; this workflow will not generate new credentials that could invalidate existing users."
+            exit 1
+          fi
+
+      - name: Apply manifests to selected slot
+        shell: bash
+        env:
+          TARGET: ${{ steps.slot.outputs.target }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == "green" ]]; then
+            kubectl apply -f blue-green/green-storage.yaml
+            FILES=(
+              blue-green/green/auth-service.yaml
+              blue-green/green/product-service.yaml
+              blue-green/green/order-service.yaml
+              blue-green/green/payment-service.yaml
+              blue-green/green/notification-service.yaml
+              blue-green/green/gateway.yaml
+            )
+          else
+            kubectl apply -f blue-green/blue/storage.yaml
+            FILES=(
+              blue-green/blue/auth-service.yaml
+              blue-green/blue/product-service.yaml
+              blue-green/blue/order-service.yaml
+              blue-green/blue/payment-service.yaml
+              blue-green/blue/notification-service.yaml
+              blue-green/blue/gateway.yaml
+            )
+          fi
+          for source in "${FILES[@]}"; do
+            rendered="$(mktemp)"
+            sed -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB|g" \
+                -e "s|__IMAGE_TAG__|$VERSION|g" "$source" > "$rendered"
+            if grep -Eq '__DOCKERHUB_USERNAME__|__IMAGE_TAG__' "$rendered"; then
+              echo "::error::Unresolved image placeholder in $source"; exit 1
+            fi
+            kubectl apply -f "$rendered"
+            rm -f "$rendered"
+          done
+
+      - name: Wait for all workloads in selected slot
+        shell: bash
+        env:
+          TARGET: ${{ steps.slot.outputs.target }}
+        run: |
+          set -euo pipefail
+          SUFFIX=""
+          [[ "$TARGET" == "green" ]] && SUFFIX="-green"
+          for service in auth product order payment notification; do
+            for part in backend frontend; do
+              kubectl rollout status "deployment/${service}-service-${part}${SUFFIX}" -n "$NAMESPACE" --timeout=300s
+            done
+          done
+          if [[ "$TARGET" == "green" ]]; then DEPLOY=gateway-green; else DEPLOY=gateway; fi
+          kubectl rollout status "deployment/$DEPLOY" -n "$NAMESPACE" --timeout=300s
+          kubectl get pods -n "$NAMESPACE" -o wide
+
+      - name: Record release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "release-$VERSION" -m "Release $VERSION to ${{ steps.slot.outputs.target }}"
+          git push origin "release-$VERSION"
+          echo "Release $VERSION deployed to ${{ steps.slot.outputs.target }}. Production traffic has NOT been switched."
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "Release: $VERSION"
+          echo "Target: ${{ steps.slot.outputs.target }}"
+          echo "Ingress is intentionally unchanged. Validate the target, then run Blue-Green - Switch Traffic / Rollback."

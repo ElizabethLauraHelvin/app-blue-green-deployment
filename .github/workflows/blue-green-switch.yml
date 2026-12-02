@@ -1,0 +1,95 @@
+name: Blue-Green - Switch Traffic / Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Environment that should receive production traffic"
+        type: choice
+        required: true
+        options: [blue, green]
+        default: blue
+      confirm:
+        description: "Type SWITCH to confirm traffic change"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecommerce-production-traffic-switch
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: inputs.confirm == 'SWITCH'
+    runs-on: [self-hosted, Linux, X64]
+    env:
+      NAMESPACE: ecommerce-prod
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Configure and validate Kubernetes
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl config use-context k3d-bluegreen-cluster
+          kubectl get ingress ecommerce -n "$NAMESPACE"
+          CURRENT="$(kubectl get ingress ecommerce -n "$NAMESPACE" -o jsonpath='{.spec.rules[0].http.paths[0].backend.service.name}')"
+          if [[ "$TARGET" == "green" ]]; then
+            DESIRED=gateway-green
+            SUFFIX=-green
+          else
+            DESIRED=gateway
+            SUFFIX=""
+          fi
+          if [[ "$CURRENT" == "$DESIRED" ]]; then
+            echo "::error::Ingress already routes to $TARGET ($DESIRED)."; exit 1
+          fi
+          echo "PREVIOUS_SERVICE=$CURRENT" >> "$GITHUB_ENV"
+          echo "DESIRED_SERVICE=$DESIRED" >> "$GITHUB_ENV"
+          for service in auth product order payment notification; do
+            for part in backend frontend; do
+              kubectl rollout status "deployment/${service}-service-${part}${SUFFIX}" -n "$NAMESPACE" --timeout=180s
+            done
+          done
+          kubectl rollout status "deployment/$DESIRED" -n "$NAMESPACE" --timeout=180s
+          kubectl get endpoints "$DESIRED" -n "$NAMESPACE"
+
+      - name: Switch production Ingress
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl patch ingress ecommerce -n "$NAMESPACE" --type=json \
+            -p="[{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/name\",\"value\":\"$DESIRED_SERVICE\"}]"
+          kubectl get ingress ecommerce -n "$NAMESPACE" -o yaml
+
+      - name: Verify and automatically restore previous route on failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          healthy=false
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/health >/dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$healthy" != true ]]; then
+            echo "::error::Health check failed. Restoring previous Ingress backend: $PREVIOUS_SERVICE"
+            kubectl patch ingress ecommerce -n "$NAMESPACE" --type=json \
+              -p="[{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/name\",\"value\":\"$PREVIOUS_SERVICE\"}]"
+            exit 1
+          fi
+          echo "Production traffic successfully switched to $TARGET."
+
+  confirmation-required:
+    if: inputs.confirm != 'SWITCH'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'No changes made. Set confirm input to SWITCH.'

@@ -1,0 +1,63 @@
+name: CI - Validate Feature, Hotfix and Release Branches
+
+on:
+  push:
+    branches:
+      - feature
+      - 'feature/**'
+      - hotfix
+      - 'hotfix/**'
+      - development
+      - staging
+      - main
+  pull_request:
+    branches: [development, staging, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate all application Docker builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT=ecommerce-microservices/services
+          docker build -f "$ROOT/auth-service/auth-service-backend/Dockerfile" "$ROOT/auth-service/auth-service-backend"
+          docker build -f "$ROOT/auth-service/auth-service-frontend/Dockerfile" "$ROOT/auth-service/auth-service-frontend"
+          docker build -f "$ROOT/product-service/product-service-backend/Dockerfile" "$ROOT/product-service/product-service-backend"
+          docker build -f "$ROOT/product-service/product-service-frontend/Dockerfile" "$ROOT/product-service/product-service-frontend"
+          docker build -f "$ROOT/order-service/order-service-backend/Dockerfile" "$ROOT/order-service/order-service-backend"
+          docker build -f "$ROOT/order-service/order-service-frontend/Dockerfile" "$ROOT/order-service/order-service-frontend"
+          docker build -f "$ROOT/payment-service/payment-service-backend/Dockerfile" "$ROOT/payment-service/payment-service-backend"
+          docker build -f "$ROOT/payment-service/payment-service-frontend/Dockerfile" "$ROOT/payment-service/payment-service-frontend"
+          docker build -f "$ROOT/notification-service/notification-service-backend/Dockerfile" "$ROOT/notification-service/notification-service-backend"
+          docker build -f "$ROOT/notification-service/notification-service-frontend/Dockerfile" "$ROOT/notification-service/notification-service-frontend"
+          docker build -f ecommerce-microservices/gateway/Dockerfile ecommerce-microservices/gateway
+          docker build -f ecommerce-microservices/gateway/Dockerfile.green ecommerce-microservices/gateway
+
+      - name: Validate Kubernetes YAML syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pyyaml
+          python - <<'PY'
+          import pathlib, yaml
+          paths = list(pathlib.Path("ecommerce-microservices/k8s").glob("*.yaml"))
+          paths += list(pathlib.Path("blue-green").rglob("*.yaml"))
+          for path in paths:
+              for _ in yaml.safe_load_all(path.read_text()):
+                  pass
+              print("Valid YAML:", path)
+          PY

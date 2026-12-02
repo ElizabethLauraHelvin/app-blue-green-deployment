@@ -1,0 +1,97 @@
+name: DEV - Build and Deploy ecommerce-dev
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ecommerce-dev-deployment
+  cancel-in-progress: true
+
+jobs:
+  deploy-dev:
+    runs-on: [self-hosted, Linux, X64]
+    env:
+      NAMESPACE: ecommerce-dev
+      CLUSTER: k3d-bluegreen-cluster
+      DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME }}
+      VERSION: dev-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Validate tools and namespace secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v docker
+          command -v kubectl
+          kubectl config use-context "$CLUSTER"
+          kubectl get nodes
+          kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+          kubectl get secret ecommerce-secret -n "$NAMESPACE"
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push DEV images
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_push() {
+            local context="$1" dockerfile="$2" image="$3"
+            docker buildx build --push --tag "$DOCKERHUB/$image:$VERSION" --file "$dockerfile" "$context"
+          }
+          ROOT=ecommerce-microservices/services
+          build_push "$ROOT/auth-service/auth-service-backend" "$ROOT/auth-service/auth-service-backend/Dockerfile" ecommerce-app-auth-service-backend
+          build_push "$ROOT/auth-service/auth-service-frontend" "$ROOT/auth-service/auth-service-frontend/Dockerfile" ecommerce-app-auth-service-frontend
+          build_push "$ROOT/product-service/product-service-backend" "$ROOT/product-service/product-service-backend/Dockerfile" ecommerce-app-product-service-backend
+          build_push "$ROOT/product-service/product-service-frontend" "$ROOT/product-service/product-service-frontend/Dockerfile" ecommerce-app-product-service-frontend
+          build_push "$ROOT/order-service/order-service-backend" "$ROOT/order-service/order-service-backend/Dockerfile" ecommerce-app-order-service-backend
+          build_push "$ROOT/order-service/order-service-frontend" "$ROOT/order-service/order-service-frontend/Dockerfile" ecommerce-app-order-service-frontend
+          build_push "$ROOT/payment-service/payment-service-backend" "$ROOT/payment-service/payment-service-backend/Dockerfile" ecommerce-app-payment-service-backend
+          build_push "$ROOT/payment-service/payment-service-frontend" "$ROOT/payment-service/payment-service-frontend/Dockerfile" ecommerce-app-payment-service-frontend
+          build_push "$ROOT/notification-service/notification-service-backend" "$ROOT/notification-service/notification-service-backend/Dockerfile" ecommerce-app-notification-service-backend
+          build_push "$ROOT/notification-service/notification-service-frontend" "$ROOT/notification-service/notification-service-frontend/Dockerfile" ecommerce-app-notification-service-frontend
+          docker buildx build --push --tag "$DOCKERHUB/ecommerce-app-gateway:$VERSION" -f ecommerce-microservices/gateway/Dockerfile ecommerce-microservices/gateway
+
+      - name: Apply DEV storage and workloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          kubectl apply -f ecommerce-microservices/k8s/storage.yaml
+          FILES=(
+            ecommerce-microservices/k8s/auth-service.yaml
+            ecommerce-microservices/k8s/product-service.yaml
+            ecommerce-microservices/k8s/order-service.yaml
+            ecommerce-microservices/k8s/payment-service.yaml
+            ecommerce-microservices/k8s/notification-service.yaml
+            ecommerce-microservices/k8s/gateway.yaml
+          )
+          for source in "${FILES[@]}"; do
+            rendered="$(mktemp)"
+            sed -e "s|__DOCKERHUB_USERNAME__|$DOCKERHUB|g" -e "s|__IMAGE_TAG__|$VERSION|g" "$source" > "$rendered"
+            kubectl apply -f "$rendered"
+            rm -f "$rendered"
+          done
+          kubectl apply -f ecommerce-microservices/k8s/ingress.yaml
+
+      - name: Wait for DEV workloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          for service in auth product order payment notification; do
+            for part in backend frontend; do
+              kubectl rollout status "deployment/${service}-service-${part}" -n "$NAMESPACE" --timeout=300s
+            done
+          done
+          kubectl rollout status deployment/gateway -n "$NAMESPACE" --timeout=300s
+          kubectl get pods -n "$NAMESPACE" -o wide
